@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>PAC Provider Network</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link href="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.css" rel="stylesheet" />
+  <style>
+    body { margin: 0; font-family: Arial, sans-serif; }
+    #map { width: 100%; height: 100vh; }
+    .title {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      z-index: 10;
+      background: white;
+      padding: 8px 12px;
+      border-radius: 6px;
+      border: 1px solid #ccc;
+      font-size: 14px;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+<div class="title">PAC Provider Network</div>
+<div id="map"></div>
+
+<script src="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.js"></script>
+
+<script>
+mapboxgl.accessToken = 'pk.eyJ1IjoiemxlaG5lciIsImEiOiJjbW5kaTk2M2IxaHVsMnBwcG5keGd3d2lsIn0.ge4_aEBqZumycpCVEJc75g';
+
+const map = new mapboxgl.Map({
+  container: 'map',
+  style: 'mapbox://styles/mapbox/light-v11',
+  center: [-99.23, 38.62],
+  zoom: 3.8,
+  projection: 'globe'
+});
+
+map.addControl(new mapboxgl.NavigationControl(), 'top-right');
+
+let activePopup = null;
+let clientDotsVisible = true;
+const providerCountsByState = {};
+
+const SOURCE_ID = 'pac-network';
+const SOURCE_URL = 'mapbox://zlehner.dfcco5cy,zlehner.3n3wyt85,zlehner.c5k5mk8b';
+
+const STATE_SOURCE_LAYER = 'State_Summary_Mapbox_Polygons-6dw3hp';
+const FACILITY_SOURCE_LAYER = 'Fixed_Upload_PAC_Network_-1uzuqv';
+const CLIENT_SOURCE_LAYER = 'MapBox_-_Client_Upload-1fvzlg';
+
+const STATE_LAYER_ID = 'states-fill';
+const STATE_OUTLINE_ID = 'states-outline';
+const FACILITY_LAYER_ID = 'pac-dots';
+const CLIENT_LAYER_ID = 'client-dots';
+
+const DOT_HIDE_ZOOM = 8.5;
+
+const stateAbbrevToName = {
+  AL:'ALABAMA', AK:'ALASKA', AZ:'ARIZONA', AR:'ARKANSAS',
+  CA:'CALIFORNIA', CO:'COLORADO', CT:'CONNECTICUT', DE:'DELAWARE',
+  FL:'FLORIDA', GA:'GEORGIA', HI:'HAWAII', ID:'IDAHO',
+  IL:'ILLINOIS', IN:'INDIANA', IA:'IOWA', KS:'KANSAS',
+  KY:'KENTUCKY', LA:'LOUISIANA', ME:'MAINE', MD:'MARYLAND',
+  MA:'MASSACHUSETTS', MI:'MICHIGAN', MN:'MINNESOTA', MS:'MISSISSIPPI',
+  MO:'MISSOURI', MT:'MONTANA', NE:'NEBRASKA', NV:'NEVADA',
+  NH:'NEW HAMPSHIRE', NJ:'NEW JERSEY', NM:'NEW MEXICO', NY:'NEW YORK',
+  NC:'NORTH CAROLINA', ND:'NORTH DAKOTA', OH:'OHIO', OK:'OKLAHOMA',
+  OR:'OREGON', PA:'PENNSYLVANIA', RI:'RHODE ISLAND', SC:'SOUTH CAROLINA',
+  SD:'SOUTH DAKOTA', TN:'TENNESSEE', TX:'TEXAS', UT:'UTAH',
+  VT:'VERMONT', VA:'VIRGINIA', WA:'WASHINGTON', WV:'WEST VIRGINIA',
+  WI:'WISCONSIN', WY:'WYOMING', DC:'DISTRICT OF COLUMBIA'
+};
+
+function normalizeState(v) {
+  return String(v || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\./g, '')
+    .replace(/\s+/g, ' ');
+}
+
+function normalizeFacilityState(v) {
+  const raw = normalizeState(v);
+  return stateAbbrevToName[raw] || raw;
+}
+
+function getStateNameFromStateFeature(p) {
+  return p.state || p.name || p.STATE || p.State || p['State Name'] || 'State';
+}
+
+function showPopup(lngLat, html) {
+  if (activePopup) activePopup.remove();
+  activePopup = new mapboxgl.Popup({ closeOnClick: true })
+    .setLngLat(lngLat)
+    .setHTML(html)
+    .addTo(map);
+}
+
+function createToggle() {
+  const btn = document.createElement('button');
+  btn.textContent = 'Hide Clients';
+
+  Object.assign(btn.style, {
+    position: 'absolute',
+    top: '70px',
+    left: '12px',
+    zIndex: 10,
+    background: '#fff',
+    border: '1px solid #ccc',
+    borderRadius: '6px',
+    padding: '8px 12px',
+    cursor: 'pointer'
+  });
+
+  btn.onclick = () => {
+    clientDotsVisible = !clientDotsVisible;
+    updateDotVisibility();
+    btn.textContent = clientDotsVisible ? 'Hide Clients' : 'Show Clients';
+  };
+
+  map.getContainer().appendChild(btn);
+}
+
+function updateDotVisibility() {
+  const zoom = map.getZoom();
+  const hideDots = zoom >= DOT_HIDE_ZOOM;
+
+  if (map.getLayer(FACILITY_LAYER_ID)) {
+    map.setLayoutProperty(
+      FACILITY_LAYER_ID,
+      'visibility',
+      hideDots ? 'none' : 'visible'
+    );
+  }
+
+  if (map.getLayer(CLIENT_LAYER_ID)) {
+    const clientVisible = !hideDots && clientDotsVisible;
+    map.setLayoutProperty(
+      CLIENT_LAYER_ID,
+      'visibility',
+      clientVisible ? 'visible' : 'none'
+    );
+  }
+}
+
+map.on('load', () => {
+  map.setFog({
+    color: 'white',
+    'high-color': 'white',
+    'space-color': 'white',
+    'horizon-blend': 0
+  });
+
+  map.addSource(SOURCE_ID, { type: 'vector', url: SOURCE_URL });
+
+  map.addLayer({
+    id: STATE_LAYER_ID,
+    type: 'fill',
+    source: SOURCE_ID,
+    'source-layer': STATE_SOURCE_LAYER,
+    paint: {
+      'fill-color': '#d9d9d9',
+      'fill-opacity': 0.45
+    }
+  });
+
+  map.addLayer({
+    id: STATE_OUTLINE_ID,
+    type: 'line',
+    source: SOURCE_ID,
+    'source-layer': STATE_SOURCE_LAYER,
+    paint: {
+      'line-color': '#7a7a7a',
+      'line-width': 1
+    }
+  });
+
+  map.addLayer({
+    id: FACILITY_LAYER_ID,
+    type: 'circle',
+    source: SOURCE_ID,
+    'source-layer': FACILITY_SOURCE_LAYER,
+    paint: {
+      'circle-color': '#ae1f6e',
+      'circle-radius': 4,
+      'circle-stroke-color': '#fff',
+      'circle-stroke-width': 1
+    }
+  });
+
+  map.addLayer({
+    id: CLIENT_LAYER_ID,
+    type: 'circle',
+    source: SOURCE_ID,
+    'source-layer': CLIENT_SOURCE_LAYER,
+    paint: {
+      'circle-color': '#f09c21',
+      'circle-radius': 4,
+      'circle-stroke-color': '#fff',
+      'circle-stroke-width': 1
+    }
+  });
+
+  createToggle();
+
+  map.once('idle', () => {
+    const feats = map.querySourceFeatures(SOURCE_ID, {
+      sourceLayer: FACILITY_SOURCE_LAYER
+    });
+    const bounds = new mapboxgl.LngLatBounds();
+
+    feats.forEach(f => {
+      const coords = f.geometry.coordinates;
+      if (Array.isArray(coords) && coords.length === 2) {
+        bounds.extend(coords);
+      }
+
+      const s = normalizeFacilityState(f.properties['Facility State']);
+      if (s) {
+        providerCountsByState[s] = (providerCountsByState[s] || 0) + 1;
+      }
+    });
+
+    if (!bounds.isEmpty()) {
+      map.fitBounds(bounds, { padding: 40, maxZoom: 7.5 });
+    }
+
+    updateDotVisibility();
+  });
+
+  map.on('zoomend', updateDotVisibility);
+
+  function count(state) {
+    return providerCountsByState[normalizeFacilityState(state)] || 0;
+  }
+
+  map.on('click', STATE_LAYER_ID, e => {
+    const p = e.features[0].properties;
+    const name = getStateNameFromStateFeature(p);
+    showPopup(e.lngLat, `<b>${name}</b><br># of Providers: ${count(name)}`);
+  });
+
+  map.on('click', FACILITY_LAYER_ID, e => {
+    const p = e.features[0].properties;
+    showPopup(e.lngLat, `
+      <b>${p['Facility Name'] || 'Facility'}</b><br>
+      State: ${p['Facility State'] || ''}<br>
+      Type: ${p['Facilitytype Name'] || 'Unknown'}<br>
+      # of Providers: ${count(p['Facility State'])}
+    `);
+  });
+
+  map.on('click', CLIENT_LAYER_ID, e => {
+    const p = e.features[0].properties;
+    showPopup(e.lngLat, `
+      <b>${p['Facility Name'] || 'Client'}</b><br>
+      Hospital Type: ${p['DHC Hospital Type'] || 'Unknown'}<br>
+      Firm Type: ${p['DHC Firm Type'] || 'Unknown'}
+    `);
+  });
+});
+</script>
+
+</body>
+</html>
